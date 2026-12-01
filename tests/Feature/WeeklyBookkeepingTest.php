@@ -456,7 +456,7 @@ class WeeklyBookkeepingTest extends TestCase
         $this->actingAs($admin)
             ->get(route('admin.weekly-bookkeeping.show', $legacy))
             ->assertOk()
-            ->assertSee('—');
+            ->assertSee('ΓÇö');
     }
 
     public function test_target_planner_pages_render(): void
@@ -787,7 +787,7 @@ class WeeklyBookkeepingTest extends TestCase
         $this->assertSame(
             $this->insideWeek(3),
             $record->fresh()->target_date->format('Y-m-d'),
-            'A Pick-Up edit must not silently reschedule a colleague’s task.'
+            'A Pick-Up edit must not silently reschedule a colleagueΓÇÖs task.'
         );
     }
 
@@ -872,7 +872,7 @@ class WeeklyBookkeepingTest extends TestCase
         $this->assertSame('with_balance', $payment->payment_status);
         $this->assertSame('2500.00', $payment->balance_amount);
         $this->assertSame('Remaining half of the April retainer.', $payment->balance_note);
-        $this->assertSame('With Balance · ₱2,500.00', $payment->balanceSummary());
+        $this->assertSame('With Balance ┬╖ Γé▒2,500.00', $payment->balanceSummary());
     }
 
     public function test_payment_completion_records_bank_transfer_and_an_optional_reference(): void
@@ -1109,7 +1109,7 @@ class WeeklyBookkeepingTest extends TestCase
         $this->actingAs($staff)
             ->get(route('admin.weekly-bookkeeping.show', $plan))
             ->assertOk()
-            ->assertSee('With Balance · ₱1,250.00')
+            ->assertSee('With Balance ┬╖ Γé▒1,250.00')
             ->assertSee('Rest due after the BIR filing.')
             ->assertSee('Half received this week.');
 
@@ -1117,7 +1117,7 @@ class WeeklyBookkeepingTest extends TestCase
         $this->actingAs($staff)
             ->get(route('admin.weekly-bookkeeping.index'))
             ->assertOk()
-            ->assertSee('With Balance · ₱1,250.00');
+            ->assertSee('With Balance ┬╖ Γé▒1,250.00');
     }
 
     public function test_the_assigned_staff_can_add_remarks_once_the_work_has_started(): void
@@ -2371,7 +2371,7 @@ class WeeklyBookkeepingTest extends TestCase
     }
 
     // -----------------------------------------------------------------
-    // Automatic Pick-Up → Record → Return → Billing transitions
+    // Automatic Pick-Up ΓåÆ Record ΓåÆ Return ΓåÆ Billing transitions
     // -----------------------------------------------------------------
     public function test_completing_pickup_auto_starts_the_next_record_stage(): void
     {
@@ -2604,7 +2604,7 @@ class WeeklyBookkeepingTest extends TestCase
             ->assertRedirect();
 
         $record->refresh();
-        /* Medium = selected_date + 1 day → 2026-11-05 */
+        /* Medium = selected_date + 1 day ΓåÆ 2026-11-05 */
         $this->assertSame('2026-11-05', $record->target_date->format('Y-m-d'));
     }
 
@@ -2634,7 +2634,7 @@ class WeeklyBookkeepingTest extends TestCase
             ->assertRedirect();
 
         $record->refresh();
-        /* High = selected_date + 2 days → 2026-11-06 */
+        /* High = selected_date + 2 days ΓåÆ 2026-11-06 */
         $this->assertSame('2026-11-06', $record->target_date->format('Y-m-d'));
     }
 
@@ -2651,7 +2651,7 @@ class WeeklyBookkeepingTest extends TestCase
         $plan = $this->findPlan($staff, $week);
         $payment = $this->targetFor($plan, $client->id, 'payment');
 
-        /* Submit without selected_date or priority → should keep existing target_date */
+        /* Submit without selected_date or priority ΓåÆ should keep existing target_date */
         $this->actingAs($staff)
             ->post(route('admin.weekly-bookkeeping.bulk-assign'), [
                 'week_start' => $week,
@@ -2708,7 +2708,7 @@ class WeeklyBookkeepingTest extends TestCase
         $plan = $this->findPlan($staff, $week);
         $record = $this->targetFor($plan, $client->id, 'record');
 
-        /* Initially no selected_date/priority → target_date is as created */
+        /* Initially no selected_date/priority ΓåÆ target_date is as created */
         $this->assertSame('2026-11-03', $record->target_date->format('Y-m-d'));
 
         /* Edit target with new selected_date + priority */
@@ -2721,7 +2721,7 @@ class WeeklyBookkeepingTest extends TestCase
             ->assertRedirect();
 
         $record->refresh();
-        /* Medium = selected_date + 1 day → 2026-11-05 */
+        /* Medium = selected_date + 1 day ΓåÆ 2026-11-05 */
         $this->assertSame('2026-11-05', $record->target_date->format('Y-m-d'));
     }
 
@@ -2738,7 +2738,7 @@ class WeeklyBookkeepingTest extends TestCase
         $plan = $this->findPlan($staff, $week);
         $payment = $this->targetFor($plan, $client->id, 'payment');
 
-        /* Edit target without submitting selected_date/priority → should keep existing */
+        /* Edit target without submitting selected_date/priority ΓåÆ should keep existing */
         $this->actingAs($staff)
             ->patch(route('admin.weekly-bookkeeping.update-target', [$plan, $payment]), [
                 'target_date' => '2026-11-03',
@@ -2790,7 +2790,7 @@ class WeeklyBookkeepingTest extends TestCase
         $plan = $this->findPlan($staff, $week);
         $payment = $this->targetFor($plan, $client->id, 'payment');
 
-        /* Submitting selected_date without priority → should keep existing target_date
+        /* Submitting selected_date without priority ΓåÆ should keep existing target_date
            (need both to trigger recomputation) */
         $this->actingAs($staff)
             ->patch(route('admin.weekly-bookkeeping.update-target', [$plan, $payment]), [
@@ -2817,7 +2817,7 @@ class WeeklyBookkeepingTest extends TestCase
         $plan = $this->findPlan($staff, $week);
         $payment = $this->targetFor($plan, $client->id, 'payment');
 
-        /* Submitting priority without selected_date → should keep existing target_date */
+        /* Submitting priority without selected_date ΓåÆ should keep existing target_date */
         $this->actingAs($staff)
             ->patch(route('admin.weekly-bookkeeping.update-target', [$plan, $payment]), [
                 'target_date' => '',
@@ -2869,5 +2869,503 @@ class WeeklyBookkeepingTest extends TestCase
             ->get(route('admin.weekly-bookkeeping.create', ['week_start' => $week]))
             ->assertOk()
             ->assertSee('updatePreview');
+    }
+    public function test_staff_can_manage_own_weekly_plan(): void
+    {
+        $staff = $this->staff('Maria Santos');
+        $client = $this->client('Client A');
+        $week = $this->weekStart();
+
+        $this->createPlan($staff, $week, [
+            $client->id => ['tasks' => ['pickup']],
+        ]);
+
+        $plan = $this->findPlan($staff, $week);
+
+        $this->actingAs($staff)
+            ->get(route('admin.weekly-bookkeeping.manage', $plan))
+            ->assertOk()
+            ->assertViewHas('bookkeeping', fn (WeeklyBookkeeping $value) => $value->is($plan));
+    }
+
+    public function test_staff_cannot_manage_another_staff_weekly_plan_even_when_assigned_a_task(): void
+    {
+        $owner = $this->staff('Maria Santos');
+        $assignedStaff = $this->staff('Juan Dela Cruz');
+        $client = $this->client('Private Client');
+        $week = $this->weekStart();
+
+        $this->createPlan($owner, $week, [
+            $client->id => [
+                'tasks' => ['pickup'],
+                'assignee' => ['pickup' => $assignedStaff->id],
+            ],
+        ]);
+
+        $plan = $this->findPlan($owner, $week);
+
+        $this->actingAs($assignedStaff)
+            ->get(route('admin.weekly-bookkeeping.manage', $plan))
+            ->assertForbidden()
+            ->assertDontSee('Private Client');
+    }
+
+    public function test_staff_cannot_modify_another_staff_weekly_plan(): void
+    {
+        $owner = $this->staff('Maria Santos');
+        $otherStaff = $this->staff('Juan Dela Cruz');
+        $client = $this->client('Client A');
+        $week = $this->weekStart();
+
+        $this->createPlan($owner, $week, [
+            $client->id => ['tasks' => ['pickup']],
+        ]);
+
+        $plan = $this->findPlan($owner, $week);
+        $target = $plan->targets()->first();
+
+        $this->actingAs($otherStaff)
+            ->put(route('admin.weekly-bookkeeping.update-plan', $plan), [
+                'targets' => [
+                    $target->id => [
+                        'assigned_staff_id' => $otherStaff->id,
+                        'target_date' => $week,
+                    ],
+                ],
+            ])
+            ->assertForbidden();
+
+        $target->refresh();
+
+        $this->assertSame($owner->id, $target->assigned_staff_id);
+        $this->assertNull($target->target_date);
+    }
+
+    public function test_supervisor_can_manage_and_modify_another_staff_weekly_plan(): void
+    {
+        $owner = $this->staff('Maria Santos');
+        $supervisor = $this->supervisor('Anna Supervisor');
+        $client = $this->client('Client A');
+        $week = $this->weekStart();
+
+        $this->createPlan($owner, $week, [
+            $client->id => ['tasks' => ['pickup']],
+        ]);
+
+        $plan = $this->findPlan($owner, $week);
+        $target = $plan->targets()->first();
+
+        $this->actingAs($supervisor)
+            ->get(route('admin.weekly-bookkeeping.manage', $plan))
+            ->assertOk()
+            ->assertViewHas('bookkeeping', fn (WeeklyBookkeeping $value) => $value->is($plan));
+
+        $this->actingAs($supervisor)
+            ->put(route('admin.weekly-bookkeeping.update-plan', $plan), [
+                'targets' => [
+                    $target->id => [
+                        'assigned_staff_id' => $supervisor->id,
+                        'target_date' => $week,
+                    ],
+                ],
+            ])
+            ->assertRedirect(route('admin.weekly-bookkeeping.manage', $plan));
+
+        $target->refresh();
+
+        $this->assertSame($supervisor->id, $target->assigned_staff_id);
+        $this->assertSame($week, $target->target_date->format('Y-m-d'));
+    }
+
+    public function test_admin_can_manage_another_staff_weekly_plan(): void
+    {
+        $owner = $this->staff('Maria Santos');
+        $admin = $this->admin();
+        $client = $this->client('Client A');
+        $week = $this->weekStart();
+
+        $this->createPlan($owner, $week, [
+            $client->id => ['tasks' => ['pickup']],
+        ]);
+
+        $plan = $this->findPlan($owner, $week);
+
+        $this->actingAs($admin)
+            ->get(route('admin.weekly-bookkeeping.manage', $plan))
+            ->assertOk()
+            ->assertViewHas('bookkeeping', fn (WeeklyBookkeeping $value) => $value->is($plan));
+    }
+
+    public function test_forged_request_body_staff_id_cannot_bypass_weekly_plan_authorization(): void
+    {
+        $owner = $this->staff('Maria Santos');
+        $otherStaff = $this->staff('Juan Dela Cruz');
+        $client = $this->client('Client A');
+        $week = $this->weekStart();
+
+        $this->createPlan($owner, $week, [
+            $client->id => ['tasks' => ['pickup']],
+        ]);
+
+        $plan = $this->findPlan($owner, $week);
+
+        $this->actingAs($otherStaff)
+            ->put(route('admin.weekly-bookkeeping.update-plan', $plan), [
+                'staff_id' => $otherStaff->id,
+                'bookkeeping_id' => $plan->id,
+                'new' => [
+                    [
+                        'client_id' => $client->id,
+                        'task_type' => 'record',
+                        'assigned_staff_id' => $otherStaff->id,
+                        'target_date' => $week,
+                    ],
+                ],
+            ])
+            ->assertForbidden();
+
+        $this->assertSame($owner->id, $plan->fresh()->staff_id);
+        $this->assertSame(1, $plan->targets()->count());
+        $this->assertFalse($plan->targets()->where('task_type', 'record')->exists());
+    }
+
+    public function test_staff_can_update_own_weekly_plan(): void
+    {
+        $staff = $this->staff('Maria Santos');
+        $client = $this->client('Client A');
+        $week = $this->weekStart();
+
+        $this->createPlan($staff, $week, [
+            $client->id => ['tasks' => ['pickup']],
+        ]);
+
+        $plan = $this->findPlan($staff, $week);
+        $target = $plan->targets()->first();
+
+        $this->actingAs($staff)
+            ->put(route('admin.weekly-bookkeeping.update-plan', $plan), [
+                'targets' => [
+                    $target->id => [
+                        'assigned_staff_id' => $staff->id,
+                        'target_date' => $week,
+                    ],
+                ],
+            ])
+            ->assertRedirect(route('admin.weekly-bookkeeping.manage', $plan))
+            ->assertSessionHas('status');
+
+        $target->refresh();
+
+        $this->assertSame($staff->id, $target->assigned_staff_id);
+        $this->assertSame($week, $target->target_date->format('Y-m-d'));
+    }
+
+    public function test_manage_week_shows_previous_assignments_as_unsaved_defaults(): void
+    {
+        $admin = $this->admin();
+        $staff = $this->staff('Maria Santos');
+        $client = $this->client('Client A');
+        $previousWeek = $this->weekStart();
+        $nextWeek = \Carbon\Carbon::parse($previousWeek)->addWeek()->format('Y-m-d');
+
+        $this->createPlan($staff, $previousWeek, [
+            $client->id => [
+                'tasks' => ['pickup'],
+                'assignee' => ['pickup' => $staff->id],
+                'date' => $previousWeek,
+            ],
+        ]);
+
+        $beforePlans = WeeklyBookkeeping::count();
+        $beforeTargets = WeeklyBookkeepingTarget::count();
+
+        $this->actingAs($admin)
+            ->get(route('admin.weekly-bookkeeping.manage-week', ['week_start' => $nextWeek]))
+            ->assertOk()
+            ->assertViewIs('admin.weekly-bookkeeping.manage')
+            ->assertViewHas('isDraftWeek', true)
+            ->assertViewHas('draftAssignments', function ($drafts) use ($client, $staff, $nextWeek) {
+                return $drafts->count() === 1
+                    && $drafts->first()['client_id'] === $client->id
+                    && $drafts->first()['task_type'] === 'pickup'
+                    && $drafts->first()['assigned_staff_id'] === $staff->id
+                    && $drafts->first()['target_date'] === $nextWeek;
+            });
+
+        $this->assertSame($beforePlans, WeeklyBookkeeping::count());
+        $this->assertSame($beforeTargets, WeeklyBookkeepingTarget::count());
+    }
+
+    public function test_saving_draft_week_creates_one_plan_and_targets_without_changing_previous_week(): void
+    {
+        $admin = $this->admin();
+        $staff = $this->staff('Maria Santos');
+        $otherStaff = $this->staff('Juan Dela Cruz');
+        $client = $this->client('Client A');
+        $previousWeek = $this->weekStart();
+        $nextWeek = \Carbon\Carbon::parse($previousWeek)->addWeek()->format('Y-m-d');
+
+        $this->createPlan($staff, $previousWeek, [
+            $client->id => [
+                'tasks' => ['pickup'],
+                'assignee' => ['pickup' => $staff->id],
+                'date' => $previousWeek,
+            ],
+        ]);
+        $previousPlan = $this->findPlan($staff, $previousWeek);
+        $previousTarget = $previousPlan->targets()->firstOrFail();
+        $previousSnapshot = $previousTarget->only(['client_id', 'task_type', 'assigned_staff_id', 'assigned_staff_name', 'target_date', 'actual_status', 'notes', 'attachment_path', 'payment_method', 'payment_at']);
+
+        $response = $this->actingAs($admin)->put(route('admin.weekly-bookkeeping.update-plan-week'), [
+            'week_start' => $nextWeek,
+            'new' => [
+                [
+                    'client_id' => $client->id,
+                    'task_type' => 'pickup',
+                    'assigned_staff_id' => $otherStaff->id,
+                    'target_date' => $nextWeek,
+                ],
+            ],
+        ]);
+
+        $newPlan = WeeklyBookkeeping::query()->whereDate('week_start', $nextWeek)->first();
+        $this->assertNotNull($newPlan);
+        $response->assertRedirect(route('admin.weekly-bookkeeping.manage', $newPlan));
+
+        $this->assertSame(1, WeeklyBookkeeping::query()->whereDate('week_start', $nextWeek)->count());
+        $this->assertSame(1, $newPlan->targets()->count());
+        $newTarget = $newPlan->targets()->firstOrFail();
+        $this->assertSame($client->id, $newTarget->client_id);
+        $this->assertSame('pickup', $newTarget->task_type);
+        $this->assertSame($otherStaff->id, $newTarget->assigned_staff_id);
+        $this->assertSame($nextWeek, $newTarget->target_date?->format('Y-m-d'));
+        $this->assertSame(WeeklyBookkeepingTarget::ACTUAL_STATUS_PENDING, $newTarget->actual_status);
+        $this->assertNull($newTarget->notes);
+        $this->assertNull($newTarget->attachment_path);
+        $this->assertNull($newTarget->payment_at);
+
+        $previousTarget->refresh();
+        $this->assertSame($previousSnapshot['client_id'], $previousTarget->client_id);
+        $this->assertSame($previousSnapshot['task_type'], $previousTarget->task_type);
+        $this->assertSame($previousSnapshot['assigned_staff_id'], $previousTarget->assigned_staff_id);
+        $this->assertSame($previousSnapshot['target_date']?->format('Y-m-d'), $previousTarget->target_date?->format('Y-m-d'));
+        $this->assertSame($previousSnapshot['actual_status'], $previousTarget->actual_status);
+    }
+
+    public function test_reopening_saved_week_shows_saved_assignments_not_defaults(): void
+    {
+        $admin = $this->admin();
+        $staff = $this->staff('Maria Santos');
+        $clientA = $this->client('Client A');
+        $clientB = $this->client('Client B');
+        $previousWeek = $this->weekStart();
+        $nextWeek = \Carbon\Carbon::parse($previousWeek)->addWeek()->format('Y-m-d');
+
+        $this->createPlan($staff, $previousWeek, [$clientA->id => ['tasks' => ['pickup']]]);
+        $this->createPlan($admin, $nextWeek, [$clientB->id => ['tasks' => ['record'], 'assignee' => ['record' => $admin->id]]]);
+
+        $this->actingAs($admin)
+            ->get(route('admin.weekly-bookkeeping.manage-week', ['week_start' => $nextWeek]))
+            ->assertRedirect(route('admin.weekly-bookkeeping.manage', $this->findPlan($admin, $nextWeek)));
+
+        $this->actingAs($admin)
+            ->get(route('admin.weekly-bookkeeping.manage', $this->findPlan($admin, $nextWeek)))
+            ->assertOk()
+            ->assertViewHas('draftAssignments', fn ($drafts) => $drafts->isEmpty())
+            ->assertViewHas('targets', fn ($targets) => $targets->count() === 1 && (int) $targets->first()->client_id === (int) $clientB->id);
+    }
+
+    public function test_draft_save_rejects_stale_week_when_plan_was_created_after_draft_loaded(): void
+    {
+        $admin = $this->admin();
+        $staff = $this->staff('Maria Santos');
+        $clientA = $this->client('Client A');
+        $clientB = $this->client('Client B');
+        $nextWeek = \Carbon\Carbon::parse($this->weekStart())->addWeek()->format('Y-m-d');
+
+        $this->createPlan($staff, $nextWeek, [$clientA->id => ['tasks' => ['pickup']]]);
+
+        $response = $this->actingAs($admin)->from(route('admin.weekly-bookkeeping.manage-week', ['week_start' => $nextWeek]))
+            ->put(route('admin.weekly-bookkeeping.update-plan-week'), [
+                'week_start' => $nextWeek,
+                'new' => [
+                    [
+                        'client_id' => $clientB->id,
+                        'task_type' => 'record',
+                        'assigned_staff_id' => $admin->id,
+                        'target_date' => $nextWeek,
+                    ],
+                ],
+            ]);
+
+        $response->assertRedirect(route('admin.weekly-bookkeeping.manage-week', ['week_start' => $nextWeek]));
+        $response->assertSessionHasErrors('week_start');
+        $this->assertSame(1, WeeklyBookkeeping::query()->whereDate('week_start', $nextWeek)->count());
+        $plan = WeeklyBookkeeping::query()->whereDate('week_start', $nextWeek)->firstOrFail();
+        $this->assertSame(1, $plan->targets()->count());
+        $this->assertSame($clientA->id, $plan->targets()->first()->client_id);
+    }
+
+    public function test_staff_cannot_modify_another_staff_plan_via_store_or_bulk_assign(): void
+    {
+        $staffA = $this->staff('Maria Santos');
+        $staffB = $this->staff('Juan Dela Cruz');
+        $client = $this->client('Client A');
+        $week = $this->weekStart();
+
+        $this->createPlan($staffA, $week, [$client->id => ['tasks' => ['pickup'], 'assignee' => $staffA->id]]);
+        $plan = $this->findPlan($staffA, $week);
+        $target = $plan->targets()->firstOrFail();
+
+        $this->actingAs($staffB)
+            ->post(route('admin.weekly-bookkeeping.store'), [
+                'week_start' => $week,
+                'clients' => [$client->id],
+                'tasks' => [$client->id => ['pickup', 'record']],
+                'assignee' => [$client->id => ['pickup' => $staffB->id, 'record' => $staffB->id]],
+            ])
+            ->assertForbidden();
+
+        $this->actingAs($staffB)
+            ->post(route('admin.weekly-bookkeeping.bulk-assign'), [
+                'week_start' => $week,
+                'assigned_staff_id' => $staffB->id,
+                'task_type' => 'record',
+                'client_ids' => [$client->id],
+            ])
+            ->assertForbidden();
+
+        $target->refresh();
+        $this->assertSame($staffA->id, $target->assigned_staff_id);
+        $this->assertSame(1, $plan->fresh()->targets()->count());
+    }
+
+    public function test_staff_cannot_copy_previous_week_into_another_staff_plan(): void
+    {
+        $staffA = $this->staff('Maria Santos');
+        $staffB = $this->staff('Juan Dela Cruz');
+        $client = $this->client('Client A');
+        $week1 = $this->weekStart();
+        $week2 = \Carbon\Carbon::parse($week1)->addWeek()->format('Y-m-d');
+
+        $this->createPlan($staffA, $week1, [$client->id => ['tasks' => ['pickup'], 'assignee' => $staffA->id]]);
+        $this->createPlan($staffA, $week2, [$client->id => ['tasks' => ['record'], 'assignee' => $staffA->id]]);
+
+        $this->actingAs($staffB)
+            ->post(route('admin.weekly-bookkeeping.copy-previous-week'), ['week_start' => $week2])
+            ->assertForbidden();
+
+        $plan2 = WeeklyBookkeeping::query()->whereDate('week_start', $week2)->firstOrFail();
+        $this->assertSame(1, $plan2->targets()->count());
+        $this->assertSame('record', $plan2->targets()->first()->task_type);
+    }
+
+    public function test_copy_previous_week_does_not_overwrite_existing_targets(): void
+    {
+        $admin = $this->admin();
+        $clientA = $this->client('Client A');
+        $clientB = $this->client('Client B');
+        $week1 = $this->weekStart();
+        $week2 = \Carbon\Carbon::parse($week1)->addWeek()->format('Y-m-d');
+
+        $this->createPlan($admin, $week1, [$clientA->id => ['tasks' => ['pickup']]]);
+        $this->createPlan($admin, $week2, [$clientB->id => ['tasks' => ['record']]]);
+
+        $plan2 = WeeklyBookkeeping::query()->whereDate('week_start', $week2)->firstOrFail();
+        $beforeTargetIds = $plan2->targets()->pluck('id')->all();
+
+        $this->actingAs($admin)
+            ->from(route('admin.weekly-bookkeeping.index', ['week_start' => $week2]))
+            ->post(route('admin.weekly-bookkeeping.copy-previous-week'), ['week_start' => $week2])
+            ->assertRedirect(route('admin.weekly-bookkeeping.index', ['week_start' => $week2]))
+            ->assertSessionHas('status', 'This week already has targets, so nothing was copied.');
+
+        $plan2->refresh();
+        $this->assertSame($beforeTargetIds, $plan2->targets()->pluck('id')->all());
+        $this->assertSame(1, $plan2->targets()->count());
+        $this->assertSame('record', $plan2->targets()->firstOrFail()->task_type);
+        $this->assertSame($clientB->id, $plan2->targets()->firstOrFail()->client_id);
+    }
+
+    public function test_staff_cannot_view_or_save_draft_for_another_staff_plan(): void
+    {
+        $staffA = $this->staff('Maria Santos');
+        $staffB = $this->staff('Juan Dela Cruz');
+        $client = $this->client('Client A');
+        $week = $this->weekStart();
+
+        $this->createPlan($staffA, $week, [$client->id => ['tasks' => ['pickup'], 'assignee' => $staffA->id]]);
+
+        $this->actingAs($staffB)
+            ->get(route('admin.weekly-bookkeeping.manage-week', ['week_start' => $week]))
+            ->assertForbidden();
+
+        $this->actingAs($staffB)
+            ->put(route('admin.weekly-bookkeeping.update-plan-week'), [
+                'week_start' => $week,
+                'new' => [[
+                    'client_id' => $client->id,
+                    'task_type' => 'record',
+                    'assigned_staff_id' => $staffB->id,
+                    'target_date' => $week,
+                ]],
+            ])
+            ->assertForbidden();
+    }
+
+    public function test_admin_can_still_manage_overall_plan_after_auth_fixes(): void
+    {
+        $admin = $this->admin();
+        $staffA = $this->staff('Maria Santos');
+        $staffB = $this->staff('Juan Dela Cruz');
+        $client = $this->client('Client A');
+        $week = $this->weekStart();
+
+        $this->createPlan($staffA, $week, [$client->id => ['tasks' => ['pickup'], 'assignee' => $staffA->id]]);
+
+        $this->actingAs($admin)
+            ->post(route('admin.weekly-bookkeeping.bulk-assign'), [
+                'week_start' => $week,
+                'assigned_staff_id' => $staffB->id,
+                'task_type' => 'record',
+                'client_ids' => [$client->id],
+            ])
+            ->assertRedirect();
+
+        $plan = WeeklyBookkeeping::query()->whereDate('week_start', $week)->firstOrFail();
+        $this->assertSame(2, $plan->targets()->count());
+        $this->assertTrue($plan->targets()->where('task_type', 'record')->where('assigned_staff_id', $staffB->id)->exists());
+    }
+
+    public function test_copy_previous_week_copies_into_empty_existing_plan_without_overwriting_other_weeks(): void
+    {
+        $admin = $this->admin();
+        $client = $this->client('Client A');
+        $week1 = $this->weekStart();
+        $week2 = \Carbon\Carbon::parse($week1)->addWeek()->format('Y-m-d');
+
+        $this->createPlan($admin, $week1, [$client->id => ['tasks' => ['pickup'], 'assignee' => $admin->id, 'date' => $week1]]);
+
+        $emptyPlan = WeeklyBookkeeping::query()->create([
+            'staff_id' => $admin->id,
+            'week_start' => $week2,
+            'week_end' => \Carbon\Carbon::parse($week2)->endOfWeek()->format('Y-m-d'),
+            'status' => WeeklyBookkeeping::STATUS_NOT_STARTED,
+        ]);
+
+        $this->actingAs($admin)
+            ->from(route('admin.weekly-bookkeeping.index', ['week_start' => $week2]))
+            ->post(route('admin.weekly-bookkeeping.copy-previous-week'), ['week_start' => $week2])
+            ->assertRedirect(route('admin.weekly-bookkeeping.index', ['week_start' => $week2]))
+            ->assertSessionHas('status');
+
+        $emptyPlan->refresh();
+        $this->assertSame(1, $emptyPlan->targets()->count());
+        $target = $emptyPlan->targets()->firstOrFail();
+        $this->assertSame($client->id, $target->client_id);
+        $this->assertSame('pickup', $target->task_type);
+        $this->assertSame($admin->id, $target->assigned_staff_id);
+        $this->assertSame(WeeklyBookkeepingTarget::ACTUAL_STATUS_PENDING, $target->actual_status);
+        $this->assertSame(1, WeeklyBookkeeping::query()->whereDate('week_start', $week1)->count());
     }
 }

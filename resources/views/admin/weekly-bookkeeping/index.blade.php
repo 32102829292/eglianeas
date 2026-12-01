@@ -149,10 +149,12 @@
                     Edit Targets
                 </a>
             @endif
-            <a href="{{ route('admin.weekly-bookkeeping.create', ['week_start' => $activeWeekStart]) }}" class="btn btn-primary">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="16" height="16" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
-                Set Weekly Target
-            </a>
+            @if (auth()->user()->isOperational())
+                <a href="{{ $plan ? route('admin.weekly-bookkeeping.manage', $plan) : route('admin.weekly-bookkeeping.manage-week', ['week_start' => $activeWeekStart]) }}" class="btn btn-primary">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="16" height="16" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+                    {{ $plan ? 'Edit Weekly Target' : 'Set Weekly Target' }}
+                </a>
+            @endif
         </div>
     </div>
 
@@ -188,8 +190,8 @@
         <nav class="wk-quick" aria-label="Quick actions">
             @if ($plans->isNotEmpty())
                 <a href="{{ route('admin.weekly-bookkeeping.show', $plans->first()->id) }}">Assign Tasks</a>
-            @else
-                <a href="{{ route('admin.weekly-bookkeeping.create', ['week_start' => $activeWeekStart]) }}">Assign Tasks</a>
+            @elseif (auth()->user()->isOperational())
+                <a href="{{ route('admin.weekly-bookkeeping.manage-week', ['week_start' => $activeWeekStart]) }}">Assign Tasks</a>
             @endif
             <a href="{{ $viewUrl('pending') }}">View Pending</a>
             <a href="{{ $viewUrl('attention') }}">View Attention</a>
@@ -231,7 +233,9 @@
     @if ($plans->isEmpty())
         <p class="wk-nextstep">
             <b>Next step:</b> no target is set for this week yet.
-            <a href="{{ route('admin.weekly-bookkeeping.create', ['week_start' => $activeWeekStart]) }}">Set this week&rsquo;s target</a>
+            @if (auth()->user()->isOperational())
+                <a href="{{ route('admin.weekly-bookkeeping.manage-week', ['week_start' => $activeWeekStart]) }}">Set this week&rsquo;s target</a>
+            @endif
             to assign work to your team.
         </p>
     @elseif ($summary['attention'] > 0)
@@ -341,7 +345,9 @@
             <div class="empty-state">
                 <p>{{ $hasActiveFilters ? 'No targets match this selection for the selected week.' : 'No targets set for this week.' }}</p>
                 @unless ($hasActiveFilters)
-                    <a href="{{ route('admin.weekly-bookkeeping.create', ['week_start' => $activeWeekStart]) }}" class="btn btn-primary btn-sm">Set Weekly Target</a>
+                    @if (auth()->user()->isOperational())
+                        <a href="{{ route('admin.weekly-bookkeeping.manage-week', ['week_start' => $activeWeekStart]) }}" class="btn btn-primary btn-sm">Set Weekly Target</a>
+                    @endif
                 @else
                     <a href="{{ route('admin.weekly-bookkeeping.index', ['week_start' => $activeWeekStart]) }}" class="btn btn-outline btn-sm">Clear Filters</a>
                 @endunless
@@ -667,7 +673,9 @@
                             <span>{{ $hasActiveFilters ? 'Try clearing the filters to see the whole week.' : 'Add a weekly target to start tracking this week’s work.' }}</span>
                         </div>
                         @unless ($hasActiveFilters)
-                            <a href="{{ route('admin.weekly-bookkeeping.create', ['week_start' => $activeWeekStart]) }}" class="btn btn-primary btn-sm">Set Weekly Target</a>
+                            @if (auth()->user()->isOperational())
+                                <a href="{{ route('admin.weekly-bookkeeping.manage-week', ['week_start' => $activeWeekStart]) }}" class="btn btn-primary btn-sm">Set Weekly Target</a>
+                            @endif
                         @else
                             <a href="{{ route('admin.weekly-bookkeeping.index', ['week_start' => $activeWeekStart]) }}" class="btn btn-outline btn-sm">Clear Filters</a>
                         @endunless

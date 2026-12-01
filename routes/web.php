@@ -315,6 +315,8 @@ Route::middleware(['auth', 'role:admin,staff,supervisor', 'admin.confidentiality
     Route::post('/weekly-bookkeeping/copy-previous-week', [AdminWeeklyBookkeepingController::class, 'copyPreviousWeek'])->name('weekly-bookkeeping.copy-previous-week');
     Route::get('/weekly-bookkeeping/{bookkeeping}', [AdminWeeklyBookkeepingController::class, 'show'])->name('weekly-bookkeeping.show');
     Route::get('/weekly-bookkeeping/{bookkeeping}/history', [AdminWeeklyBookkeepingController::class, 'history'])->name('weekly-bookkeeping.history');
+    Route::get('/weekly-bookkeeping/manage/week', [AdminWeeklyBookkeepingController::class, 'manageWeek'])->name('weekly-bookkeeping.manage-week');
+    Route::put('/weekly-bookkeeping/plan/week', [AdminWeeklyBookkeepingController::class, 'updatePlanWeek'])->name('weekly-bookkeeping.update-plan-week');
     Route::get('/weekly-bookkeeping/{bookkeeping}/manage', [AdminWeeklyBookkeepingController::class, 'manage'])->name('weekly-bookkeeping.manage');
     Route::put('/weekly-bookkeeping/{bookkeeping}/plan', [AdminWeeklyBookkeepingController::class, 'updatePlan'])->name('weekly-bookkeeping.update-plan');
     Route::get('/weekly-bookkeeping/{bookkeeping}/task/{target}', [AdminWeeklyBookkeepingController::class, 'showTask'])->name('weekly-bookkeeping.task');

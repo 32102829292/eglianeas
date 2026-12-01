@@ -14,6 +14,7 @@ use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\Rule;
+use Illuminate\Database\QueryException;
 use Illuminate\Validation\ValidationException;
 use Illuminate\View\View;
 use Symfony\Component\HttpFoundation\StreamedResponse;
@@ -485,7 +486,7 @@ class WeeklyBookkeepingController extends Controller
     public function create(Request $request): View
     {
         $user = auth()->user();
-        abort_unless($user->isOperational(), 403, 'Only operational accounts can set weekly targets.');
+        abort_unless($user !== null && $user->isOperational(), 403, 'Only operational accounts can set weekly targets.');
 
         $weekStart = (string) $request->get('week_start');
         $weekStartCarbon = $weekStart !== ''
@@ -496,6 +497,10 @@ class WeeklyBookkeepingController extends Controller
         $plan = WeeklyBookkeeping::query()
             ->whereDate('week_start', $weekStartCarbon->format('Y-m-d'))
             ->first();
+
+        if ($plan) {
+            $this->authorizePlanManagement($plan);
+        }
 
         /* Load every relation the form reads in one go. Without this, each
            target ran its own staff and week lookup, which is an N+1 that times
@@ -512,14 +517,6 @@ class WeeklyBookkeepingController extends Controller
 
         $existingByClient = $existing->groupBy('client_id')
             ->map(fn ($targets) => $targets->groupBy('task_type'));
-
-        /* Default to the last assigned week: when nothing is set for this week
-           yet, hand the form the most recent earlier week's assignments (one
-           group per staff member + task type) so it opens pre-filled. Nothing is
-           written until the user submits the form. */
-        $previousAssignments = $existing->isEmpty()
-            ? $this->previousWeekAssignments($weekStartCarbon)
-            : collect();
 
         $weeks = [];
         for ($i = 0; $i < 12; $i++) {
@@ -542,22 +539,22 @@ class WeeklyBookkeepingController extends Controller
             'taskTypes' => WeeklyBookkeeping::TASK_TYPES,
             'upcomingWeeks' => $weeks,
             'assignableStaff' => $this->assignableStaff(),
-            'previousAssignments' => $previousAssignments,
         ]);
     }
 
     /**
-     * The assignments from the most recent planned week before $weekStart,
-     * grouped the way the staff-centered form submits them: one staff member,
-     * one task type, any number of clients.
+     * Draft assignments for an empty week, derived from the most recent earlier
+     * week that has targets. Returned as unsaved form rows; nothing is written.
      *
      * @return \Illuminate\Support\Collection<int, array<string, mixed>>
      */
-    private function previousWeekAssignments(Carbon $weekStart): \Illuminate\Support\Collection
+    private function previousWeekDraftAssignments(Carbon $weekStart, Carbon $weekEnd, User $user): \Illuminate\Support\Collection
     {
         $previousPlan = WeeklyBookkeeping::query()
+            ->visibleTo($user)
             ->whereDate('week_start', '<', $weekStart->format('Y-m-d'))
             ->whereHas('targets')
+            ->with(['targets.assignedStaff', 'targets.client'])
             ->orderByDesc('week_start')
             ->first();
 
@@ -565,19 +562,50 @@ class WeeklyBookkeepingController extends Controller
             return collect();
         }
 
-        return $previousPlan->targets()
-            ->with('assignedStaff')
-            ->whereNotNull('assigned_staff_id')
-            ->get()
-            ->groupBy(fn (WeeklyBookkeepingTarget $t) => $t->assigned_staff_id.'|'.$t->task_type)
-            ->map(fn ($group) => [
-                'staff_id' => $group->first()->assigned_staff_id,
-                'staff' => $group->first()->assignedStaffDisplayName(),
-                'task_type' => $group->first()->task_type,
-                'target_date' => $group->first()->target_date,
-                'client_ids' => $group->pluck('client_id')->unique()->values()->all(),
+        $previousWeekStart = Carbon::parse($previousPlan->week_start)->startOfWeek();
+        $dayShift = (int) $previousWeekStart->diffInDays($weekStart, false);
+
+        $assignable = $this->assignableStaff()->keyBy('id');
+        $validClientIds = User::query()
+            ->where('role', User::ROLE_CLIENT)
+            ->pluck('id')
+            ->map(fn ($id) => (int) $id)
+            ->flip();
+
+        return $previousPlan->targets
+            ->filter(function (WeeklyBookkeepingTarget $target) use ($assignable, $validClientIds) {
+                return $target->client_id
+                    && $validClientIds->has((int) $target->client_id)
+                    && in_array($target->task_type, array_keys(WeeklyBookkeeping::TASK_TYPES), true)
+                    && $target->assigned_staff_id
+                    && $assignable->has((int) $target->assigned_staff_id);
+            })
+            ->sortBy(fn (WeeklyBookkeepingTarget $t) => [
+                $t->target_date?->format('Y-m-d') ?? '9999',
+                array_search($t->task_type, array_keys(WeeklyBookkeeping::TASK_TYPES), true),
+                $t->displayClientName(),
             ])
-            ->sortBy(fn ($row) => [$row['target_date']?->format('Y-m-d') ?? '9999', $row['staff']])
+            ->values()
+            ->map(function (WeeklyBookkeepingTarget $source) use ($dayShift, $weekStart, $weekEnd, $assignable) {
+                $date = $source->target_date
+                    ? Carbon::parse($source->target_date)->startOfDay()->addDays($dayShift)
+                    : null;
+
+                if ($date && ($date->lt($weekStart->copy()->startOfDay()) || $date->gt($weekEnd->copy()->startOfDay()))) {
+                    $date = $weekStart->copy()->startOfDay();
+                }
+
+                $staffId = (int) $source->assigned_staff_id;
+
+                return [
+                    'client_id' => (int) $source->client_id,
+                    'client_name' => $source->displayClientName(),
+                    'task_type' => $source->task_type,
+                    'assigned_staff_id' => $staffId,
+                    'assigned_staff_name' => $assignable[$staffId]->name,
+                    'target_date' => $date?->format('Y-m-d'),
+                ];
+            })
             ->values();
     }
 
@@ -588,101 +616,177 @@ class WeeklyBookkeepingController extends Controller
      * duplicate existing work. Each target keeps its client, task type and staff
      * member, its target date moves forward by the same number of days as the
      * week, and it starts fresh as Pending: status, notes, evidence and payment
-     * details are not carried over. Everything is written in one transaction.
+     * details are not carried over.
      */
     public function copyPreviousWeek(Request $request): RedirectResponse
     {
         $user = auth()->user();
-        abort_unless($user->isOperational(), 403, 'Only operational accounts can set weekly targets.');
+        abort_unless($user !== null && $user->isOperational(), 403, 'Only operational accounts can set weekly targets.');
 
         $validated = $request->validate(['week_start' => ['required', 'date']]);
 
         $weekStart = Carbon::parse($validated['week_start'])->startOfWeek();
         $weekEnd = $weekStart->copy()->endOfWeek();
-        $back = redirect()->route('admin.weekly-bookkeeping.index', ['week_start' => $weekStart->format('Y-m-d')]);
+        $weekStartDate = $weekStart->format('Y-m-d');
+        $weekEndDate = $weekEnd->format('Y-m-d');
+        $back = redirect()->route('admin.weekly-bookkeeping.index', ['week_start' => $weekStartDate]);
+        $alreadyHasTargets = 'This week already has targets, so nothing was copied.';
 
-        $plan = WeeklyBookkeeping::query()
-            ->whereDate('week_start', $weekStart->format('Y-m-d'))
-            ->first();
+        try {
+            $result = DB::transaction(function () use ($user, $weekStart, $weekEnd, $weekStartDate, $weekEndDate, $alreadyHasTargets) {
+                $plan = WeeklyBookkeeping::query()
+                    ->whereDate('week_start', $weekStartDate)
+                    ->lockForUpdate()
+                    ->first();
 
-        if ($plan && $plan->targets()->exists()) {
-            return $back->with('status', 'This week already has targets, so nothing was copied.');
-        }
+                if ($plan) {
+                    $this->authorizePlanManagement($plan);
 
-        $previousPlan = WeeklyBookkeeping::query()
-            ->whereDate('week_start', '<', $weekStart->format('Y-m-d'))
-            ->whereHas('targets')
-            ->orderByDesc('week_start')
-            ->first();
-
-        if (! $previousPlan) {
-            return $back->withErrors(['action' => 'There is no earlier week with assignments to copy.']);
-        }
-
-        $dayShift = (int) Carbon::parse($previousPlan->week_start)->startOfWeek()->diffInDays($weekStart, false);
-
-        $copied = DB::transaction(function () use ($plan, $previousPlan, $weekStart, $weekEnd, $dayShift, $user) {
-            if ($plan === null) {
-                $plan = WeeklyBookkeeping::query()->create([
-                    'staff_id' => $user->id,
-                    'week_start' => $weekStart->format('Y-m-d'),
-                    'week_end' => $weekEnd->format('Y-m-d'),
-                    'status' => WeeklyBookkeeping::STATUS_NOT_STARTED,
-                ]);
-            }
-
-            $count = 0;
-
-            foreach ($previousPlan->targets()->get() as $source) {
-                $date = $source->target_date
-                    ? Carbon::parse($source->target_date)->addDays($dayShift)->startOfDay()
-                    : null;
-
-                // Keep the date inside the new week.
-                if ($date && ($date->lt($weekStart->copy()->startOfDay()) || $date->gt($weekEnd->copy()->startOfDay()))) {
-                    $date = $weekStart->copy()->startOfDay();
+                    if ($plan->targets()->exists()) {
+                        return ['status' => $alreadyHasTargets];
+                    }
                 }
 
-                $plan->targets()->create([
-                    'client_id' => $source->client_id,
-                    'task_type' => $source->task_type,
-                    'target_date' => $date?->format('Y-m-d'),
-                    'assigned_staff_id' => $source->assigned_staff_id,
-                    'assigned_staff_name' => $source->assigned_staff_name,
-                    'actual_status' => WeeklyBookkeepingTarget::ACTUAL_STATUS_PENDING,
-                ]);
+                $previousPlan = $this->findPreviousCopySourcePlan($user, $weekStartDate);
+                if (! $previousPlan) {
+                    return ['error' => 'There is no earlier week with assignments to copy.'];
+                }
 
-                $count++;
+                if ($plan === null) {
+                    $plan = WeeklyBookkeeping::query()->create([
+                        'staff_id' => $user->id,
+                        'week_start' => $weekStartDate,
+                        'week_end' => $weekEndDate,
+                        'status' => WeeklyBookkeeping::STATUS_NOT_STARTED,
+                    ]);
+                }
+
+                if ($plan->targets()->exists()) {
+                    return ['status' => $alreadyHasTargets];
+                }
+
+                return $this->copyPreviousWeekTargetsIntoPlan($plan, $previousPlan, $weekStart, $weekEnd, $weekStartDate, $weekEndDate, $user);
+            });
+        } catch (QueryException $e) {
+            if (! $this->isWeeklyBookkeepingWeekStartUniqueViolation($e)) {
+                throw $e;
             }
 
-            $plan->syncOverallStatus();
+            $result = $this->recoverCopyPreviousWeekAfterUniqueRace($user, $weekStart, $weekEnd, $weekStartDate, $weekEndDate, $alreadyHasTargets);
+        }
 
-            ActivityLog::record(
-                $user,
-                'weekly_bookkeeping.targets_saved',
-                sprintf(
-                    'Weekly target for %s – %s copied from the week of %s (%d task%s).',
-                    $weekStart->format('M j, Y'),
-                    $weekEnd->format('M j, Y'),
-                    Carbon::parse($previousPlan->week_start)->format('M j, Y'),
-                    $count,
-                    $count === 1 ? '' : 's'
-                ),
-                instance: null,
-                bookkeeping: $plan
-            );
+        if (isset($result['error'])) {
+            return $back->withErrors(['action' => $result['error']]);
+        }
 
-            return $count;
-        });
+        if (isset($result['copied'])) {
+            return $back->with('status', sprintf(
+                'Copied %d task%s from the week of %s. Review them, then adjust as needed.',
+                $result['copied'],
+                $result['copied'] === 1 ? '' : 's',
+                $result['previous_week']
+            ));
+        }
 
-        return $back->with('status', sprintf(
-            'Copied %d task%s from the week of %s. Review them, then adjust as needed.',
-            $copied,
-            $copied === 1 ? '' : 's',
-            Carbon::parse($previousPlan->week_start)->format('M j, Y')
-        ));
+        return $back->with('status', $result['status'] ?? $alreadyHasTargets);
     }
 
+    /**
+     * @return array{copied:int,previous_week:string}|array{status:string}|array{error:string}
+     */
+    private function recoverCopyPreviousWeekAfterUniqueRace(User $user, Carbon $weekStart, Carbon $weekEnd, string $weekStartDate, string $weekEndDate, string $alreadyHasTargets): array
+    {
+        return DB::transaction(function () use ($user, $weekStart, $weekEnd, $weekStartDate, $weekEndDate, $alreadyHasTargets) {
+            $winningPlan = WeeklyBookkeeping::query()
+                ->whereDate('week_start', $weekStartDate)
+                ->lockForUpdate()
+                ->first();
+
+            if (! $winningPlan) {
+                return ['status' => $alreadyHasTargets];
+            }
+
+            $this->authorizePlanManagement($winningPlan);
+
+            if ($winningPlan->targets()->exists()) {
+                return ['status' => $alreadyHasTargets];
+            }
+
+            $previousPlan = $this->findPreviousCopySourcePlan($user, $weekStartDate);
+            if (! $previousPlan) {
+                return ['error' => 'There is no earlier week with assignments to copy.'];
+            }
+
+            if ($winningPlan->targets()->exists()) {
+                return ['status' => $alreadyHasTargets];
+            }
+
+            return $this->copyPreviousWeekTargetsIntoPlan($winningPlan, $previousPlan, $weekStart, $weekEnd, $weekStartDate, $weekEndDate, $user);
+        });
+    }
+
+    private function findPreviousCopySourcePlan(User $user, string $weekStartDate): ?WeeklyBookkeeping
+    {
+        return WeeklyBookkeeping::query()
+            ->visibleTo($user)
+            ->whereDate('week_start', '<', $weekStartDate)
+            ->whereHas('targets')
+            ->with('targets')
+            ->orderByDesc('week_start')
+            ->first();
+    }
+
+    /**
+     * @return array{copied:int,previous_week:string}
+     */
+    private function copyPreviousWeekTargetsIntoPlan(WeeklyBookkeeping $targetPlan, WeeklyBookkeeping $previousPlan, Carbon $weekStart, Carbon $weekEnd, string $weekStartDate, string $weekEndDate, User $user): array
+    {
+        $dayShift = (int) Carbon::parse($previousPlan->week_start)->startOfWeek()->diffInDays($weekStart, false);
+        $count = 0;
+
+        foreach ($previousPlan->targets as $source) {
+            $date = $source->target_date
+                ? Carbon::parse($source->target_date)->addDays($dayShift)->startOfDay()
+                : null;
+
+            if ($date && ($date->lt($weekStart->copy()->startOfDay()) || $date->gt($weekEnd->copy()->startOfDay()))) {
+                $date = $weekStart->copy()->startOfDay();
+            }
+
+            $targetPlan->targets()->create([
+                'client_id' => $source->client_id,
+                'task_type' => $source->task_type,
+                'target_date' => $date?->format('Y-m-d'),
+                'assigned_staff_id' => $source->assigned_staff_id,
+                'assigned_staff_name' => $source->assigned_staff_name,
+                'actual_status' => WeeklyBookkeepingTarget::ACTUAL_STATUS_PENDING,
+            ]);
+
+            $count++;
+        }
+
+        $targetPlan->syncOverallStatus();
+
+        ActivityLog::record(
+            $user,
+            'weekly_bookkeeping.targets_saved',
+            sprintf(
+                'Weekly target for %s - %s copied from the week of %s (%d task%s).',
+                Carbon::parse($weekStartDate)->format('M j, Y'),
+                Carbon::parse($weekEndDate)->format('M j, Y'),
+                Carbon::parse($previousPlan->week_start)->format('M j, Y'),
+                $count,
+                $count === 1 ? '' : 's'
+            ),
+            instance: null,
+            bookkeeping: $targetPlan
+        );
+
+        return [
+            'copied' => $count,
+            'previous_week' => Carbon::parse($previousPlan->week_start)->format('M j, Y'),
+        ];
+    }
     /**
      * Accounts allowed to own an individual task. Mirrors the workbook, where
      * every task names the staff member responsible for it.
@@ -698,10 +802,18 @@ class WeeklyBookkeepingController extends Controller
             ->get(['id', 'name', 'role']);
     }
 
+    private function assignableClients(): \Illuminate\Support\Collection
+    {
+        return User::query()
+            ->where('role', User::ROLE_CLIENT)
+            ->orderBy('name')
+            ->get(['id', 'name', 'business_name']);
+    }
+
     public function store(Request $request): RedirectResponse
     {
         $user = auth()->user();
-        abort_unless($user->isOperational(), 403, 'Only operational accounts can set weekly targets.');
+        abort_unless($user !== null && $user->isOperational(), 403, 'Only operational accounts can set weekly targets.');
 
         $validated = $request->validate([
             'week_start' => ['required', 'date'],
@@ -771,7 +883,12 @@ class WeeklyBookkeepingController extends Controller
         ) {
             $plan = WeeklyBookkeeping::query()
                 ->whereDate('week_start', $weekStart->format('Y-m-d'))
+                ->lockForUpdate()
                 ->first();
+
+            if ($plan) {
+                $this->authorizePlanManagement($plan);
+            }
 
             $wasNew = $plan === null;
             if ($plan === null) {
@@ -1091,7 +1208,7 @@ class WeeklyBookkeepingController extends Controller
     public function bulkAssign(Request $request): RedirectResponse
     {
         $user = auth()->user();
-        abort_unless($user->isOperational(), 403, 'Only operational accounts can set weekly targets.');
+        abort_unless($user !== null && $user->isOperational(), 403, 'Only operational accounts can set weekly targets.');
 
         $weekStart = Carbon::parse((string) $request->input('week_start'))->startOfWeek();
         $weekEnd = $weekStart->copy()->endOfWeek();
@@ -1151,7 +1268,12 @@ class WeeklyBookkeepingController extends Controller
 
         $plan = WeeklyBookkeeping::query()
             ->whereDate('week_start', $weekStart->format('Y-m-d'))
+            ->lockForUpdate()
             ->first();
+
+        if ($plan) {
+            $this->authorizePlanManagement($plan);
+        }
 
         $wasNew = $plan === null;
 
@@ -1301,8 +1423,7 @@ class WeeklyBookkeepingController extends Controller
      */
     public function manage(WeeklyBookkeeping $bookkeeping): View
     {
-        $user = auth()->user();
-        abort_unless($user->isOperational(), 403, 'Only operational accounts can edit weekly targets.');
+        $this->authorizePlanManagement($bookkeeping);
 
         $bookkeeping->load(['targets.client', 'targets.assignedStaff']);
 
@@ -1316,15 +1437,60 @@ class WeeklyBookkeepingController extends Controller
             ])
             ->values();
 
+        $draftAssignments = $targets->isEmpty()
+            ? $this->previousWeekDraftAssignments($bookkeeping->week_start->copy()->startOfWeek(), $bookkeeping->week_end->copy()->startOfWeek(), auth()->user())
+            : collect();
+
         return view('admin.weekly-bookkeeping.manage', [
             'bookkeeping' => $bookkeeping,
             'targets' => $targets,
-            'clients' => User::query()
-                ->where('role', User::ROLE_CLIENT)
-                ->orderBy('name')
-                ->get(['id', 'name', 'business_name']),
+            'clients' => $this->assignableClients(),
             'assignableStaff' => $this->assignableStaff(),
             'taskTypes' => WeeklyBookkeeping::TASK_TYPES,
+            'draftAssignments' => $draftAssignments,
+            'formAction' => route('admin.weekly-bookkeeping.update-plan', $bookkeeping),
+            'formMethod' => 'PUT',
+            'weekStart' => $bookkeeping->week_start->copy()->startOfWeek(),
+            'weekEnd' => $bookkeeping->week_end->copy()->startOfWeek(),
+            'isDraftWeek' => false,
+        ]);
+    }
+
+    public function manageWeek(Request $request): View|RedirectResponse
+    {
+        $user = auth()->user();
+        abort_unless($user !== null && $user->isOperational(), 403, 'Only operational accounts can edit weekly targets.');
+
+        $validated = $request->validate([
+            'week_start' => ['required', 'date'],
+        ]);
+
+        $weekStart = Carbon::parse($validated['week_start'])->startOfWeek();
+        $weekEnd = $weekStart->copy()->endOfWeek();
+
+        $plan = WeeklyBookkeeping::query()
+            ->whereDate('week_start', $weekStart->format('Y-m-d'))
+            ->first();
+
+        if ($plan) {
+            $this->authorizePlanManagement($plan);
+            return redirect()->route('admin.weekly-bookkeeping.manage', $plan);
+        }
+
+        $draftAssignments = $this->previousWeekDraftAssignments($weekStart, $weekEnd, $user);
+
+        return view('admin.weekly-bookkeeping.manage', [
+            'bookkeeping' => null,
+            'targets' => collect(),
+            'clients' => $this->assignableClients(),
+            'assignableStaff' => $this->assignableStaff(),
+            'taskTypes' => WeeklyBookkeeping::TASK_TYPES,
+            'draftAssignments' => $draftAssignments,
+            'formAction' => route('admin.weekly-bookkeeping.update-plan-week'),
+            'formMethod' => 'PUT',
+            'weekStart' => $weekStart,
+            'weekEnd' => $weekEnd,
+            'isDraftWeek' => true,
         ]);
     }
 
@@ -1337,11 +1503,89 @@ class WeeklyBookkeepingController extends Controller
      */
     public function updatePlan(Request $request, WeeklyBookkeeping $bookkeeping): RedirectResponse
     {
-        $user = auth()->user();
-        abort_unless($user->isOperational(), 403, 'Only operational accounts can edit weekly targets.');
+        $this->authorizePlanManagement($bookkeeping);
 
-        $from = $bookkeeping->week_start->copy()->startOfDay();
-        $to = $bookkeeping->week_end->copy()->startOfDay();
+        $payload = $this->validatedPlanPayload($request, $bookkeeping->week_start->copy()->startOfWeek(), $bookkeeping->week_end->copy()->startOfWeek());
+
+        $result = DB::transaction(function () use ($bookkeeping, $payload) {
+            $locked = WeeklyBookkeeping::query()->whereKey($bookkeeping->id)->lockForUpdate()->firstOrFail();
+            $this->authorizePlanManagement($locked);
+
+            return $this->applyPlanPayload($locked, $payload, auth()->user(), false);
+        });
+
+        $message = sprintf(
+            'Weekly target saved: %d updated, %d added, %d removed.',
+            $result['updated'],
+            $result['added'],
+            $result['removed']
+        );
+
+        if ($result['skipped'] > 0) {
+            $message .= sprintf(
+                ' %d new task%s skipped because that client already has that task this week.',
+                $result['skipped'],
+                $result['skipped'] === 1 ? ' was' : 's were'
+            );
+        }
+
+        return redirect()
+            ->route('admin.weekly-bookkeeping.manage', $bookkeeping->fresh())
+            ->with('status', $message);
+    }
+
+    public function updatePlanWeek(Request $request): RedirectResponse
+    {
+        $user = auth()->user();
+        abort_unless($user !== null && $user->isOperational(), 403, 'Only operational accounts can edit weekly targets.');
+
+        $weekInput = $request->validate([
+            'week_start' => ['required', 'date'],
+        ]);
+
+        $weekStart = Carbon::parse($weekInput['week_start'])->startOfWeek();
+        $weekEnd = $weekStart->copy()->endOfWeek();
+        $payload = $this->validatedPlanPayload($request, $weekStart, $weekEnd);
+
+        $plan = DB::transaction(function () use ($weekStart, $weekEnd, $payload, $user) {
+            $existing = WeeklyBookkeeping::query()
+                ->whereDate('week_start', $weekStart->format('Y-m-d'))
+                ->lockForUpdate()
+                ->first();
+
+            if ($existing) {
+                $this->authorizePlanManagement($existing);
+            }
+
+            if ($existing && $existing->targets()->exists()) {
+                throw ValidationException::withMessages([
+                    'week_start' => 'This week already has saved assignments. Reload the latest assignments before saving.',
+                ]);
+            }
+
+            $plan = $existing ?? WeeklyBookkeeping::query()->create([
+                'staff_id' => $user->id,
+                'week_start' => $weekStart->format('Y-m-d'),
+                'week_end' => $weekEnd->format('Y-m-d'),
+                'status' => WeeklyBookkeeping::STATUS_NOT_STARTED,
+            ]);
+
+            $this->authorizePlanManagement($plan);
+            $this->applyPlanPayload($plan, $payload, $user, true);
+
+            return $plan;
+        });
+
+        return redirect()
+            ->route('admin.weekly-bookkeeping.manage', $plan)
+            ->with('status', 'Weekly target saved.');
+    }
+
+    /**
+     * @return array{targets: array<int|string, mixed>, new: array<int, array{client_id:int,task_type:string,staff_id:int,date:?string}>}
+     */
+    private function validatedPlanPayload(Request $request, Carbon $from, Carbon $to): array
+    {
         $dateRules = [
             'nullable',
             'date',
@@ -1363,10 +1607,8 @@ class WeeklyBookkeepingController extends Controller
 
         $assignable = $this->assignableStaff()->keyBy('id');
 
-        // Existing rows: any chosen staff member must be allowed to own a task.
         foreach ($validated['targets'] ?? [] as $id => $row) {
             $staffId = $row['assigned_staff_id'] ?? null;
-
             if ($staffId && ! $assignable->has((int) $staffId)) {
                 throw ValidationException::withMessages([
                     "targets.$id.assigned_staff_id" => 'The selected account cannot be assigned a task.',
@@ -1374,9 +1616,7 @@ class WeeklyBookkeepingController extends Controller
             }
         }
 
-        // New rows: skip blank ones, and require a complete row otherwise.
         $newRows = [];
-
         foreach ($validated['new'] ?? [] as $index => $row) {
             $clientId = $row['client_id'] ?? null;
             $taskType = $row['task_type'] ?? null;
@@ -1423,166 +1663,118 @@ class WeeklyBookkeepingController extends Controller
             }
         }
 
-        $result = DB::transaction(function () use ($bookkeeping, $validated, $newRows, $assignable, $user) {
-            $existing = $bookkeeping->targets()->get()->keyBy('id');
+        return [
+            'targets' => $validated['targets'] ?? [],
+            'new' => $newRows,
+            'assignable' => $assignable,
+        ];
+    }
 
-            $updated = 0;
-            $removed = 0;
-            $added = 0;
-            $skipped = 0;
+    /**
+     * @param  array{targets: array<int|string, mixed>, new: array<int, array{client_id:int,task_type:string,staff_id:int,date:?string}>, assignable: \Illuminate\Support\Collection<int, User>}  $payload
+     * @return array{updated:int,added:int,removed:int,skipped:int}
+     */
+    private function applyPlanPayload(WeeklyBookkeeping $bookkeeping, array $payload, ?User $user, bool $isNewPlan): array
+    {
+        $existing = $bookkeeping->targets()->get()->keyBy('id');
+        $assignable = $payload['assignable'];
 
-            foreach ($validated['targets'] ?? [] as $id => $row) {
-                $target = $existing->get((int) $id);
+        $updated = 0;
+        $removed = 0;
+        $added = 0;
+        $skipped = 0;
 
-                // Ignore ids that are not part of this week, and lock any task
-                // whose work has started.
-                if (! $target || ! $target->isPending()) {
-                    continue;
-                }
-
-                if (! empty($row['remove'])) {
-                    if ($target->attachment_path && Storage::disk($this->evidenceDisk())->exists($target->attachment_path)) {
-                        Storage::disk($this->evidenceDisk())->delete($target->attachment_path);
-                    }
-
-                    $label = $target->taskLabel();
-                    $client = $target->displayClientName();
-
-                    $target->delete();
-                    $removed++;
-
-                    ActivityLog::record(
-                        $user,
-                        'weekly_bookkeeping.target_removed',
-                        "Target removed: {$client} — {$label}.",
-                        instance: null,
-                        bookkeeping: $bookkeeping
-                    );
-
-                    continue;
-                }
-
-                $changed = false;
-
-                $newStaffId = ($row['assigned_staff_id'] ?? null) ? (int) $row['assigned_staff_id'] : null;
-
-                if ($target->assigned_staff_id !== $newStaffId) {
-                    $previous = $target->assignedStaffDisplayName();
-                    $target->assigned_staff_id = $newStaffId;
-                    $target->assigned_staff_name = $newStaffId ? $assignable[$newStaffId]->name : null;
-                    $changed = true;
-
-                    ActivityLog::record(
-                        $user,
-                        'weekly_bookkeeping.target.reassigned',
-                        sprintf(
-                            '%s for %s reassigned from %s to %s.',
-                            $target->taskLabel(),
-                            $target->displayClientName(),
-                            $previous !== '' ? $previous : 'Unassigned',
-                            $newStaffId ? $assignable[$newStaffId]->name : 'Unassigned'
-                        ),
-                        instance: null,
-                        bookkeeping: $bookkeeping
-                    );
-                }
-
-                $newDate = ($row['target_date'] ?? null)
-                    ? Carbon::parse($row['target_date'])->format('Y-m-d')
-                    : null;
-
-                if ($newDate !== $target->target_date?->format('Y-m-d')) {
-                    $target->target_date = $newDate;
-                    $target->target_date_auto = false;
-                    $changed = true;
-                }
-
-                if ($changed) {
-                    $target->saveQuietly();
-                    $updated++;
-                }
+        foreach ($payload['targets'] as $id => $row) {
+            $target = $existing->get((int) $id);
+            if (! $target || ! $target->isPending()) {
+                continue;
             }
 
-            // Pairs already in the week, after removals, so a new row cannot
-            // duplicate one (the week allows one task type per client).
-            $taken = $bookkeeping->targets()->get()
-                ->map(fn ($t) => $t->client_id.':'.$t->task_type)
-                ->all();
-
-            foreach ($newRows as $row) {
-                $key = $row['client_id'].':'.$row['task_type'];
-
-                if (in_array($key, $taken, true)) {
-                    $skipped++;
-
-                    continue;
+            if (! empty($row['remove'])) {
+                if ($target->attachment_path && Storage::disk($this->evidenceDisk())->exists($target->attachment_path)) {
+                    Storage::disk($this->evidenceDisk())->delete($target->attachment_path);
                 }
 
-                $bookkeeping->targets()->create([
-                    'client_id' => $row['client_id'],
-                    'task_type' => $row['task_type'],
-                    'target_date' => $row['date'],
-                    'assigned_staff_id' => $row['staff_id'],
-                    'assigned_staff_name' => $assignable[$row['staff_id']]->name,
-                    'actual_status' => WeeklyBookkeepingTarget::ACTUAL_STATUS_PENDING,
-                ]);
+                $label = $target->taskLabel();
+                $client = $target->displayClientName();
+                $target->delete();
+                $removed++;
 
-                $taken[] = $key;
-                $added++;
-
-                ActivityLog::record(
-                    $user,
-                    'weekly_bookkeeping.target_added',
-                    sprintf(
-                        'Target added: %s — %s (Target date: %s, assigned to %s).',
-                        $this->clientName($row['client_id']),
-                        WeeklyBookkeepingTarget::TASK_TYPES[$row['task_type']] ?? $row['task_type'],
-                        $row['date'] ? Carbon::parse($row['date'])->format('M j, Y') : 'Any day',
-                        $assignable[$row['staff_id']]->name
-                    ),
-                    instance: null,
-                    bookkeeping: $bookkeeping
-                );
+                ActivityLog::record($user, 'weekly_bookkeeping.target_removed', "Target removed: {$client} � {$label}.", instance: null, bookkeeping: $bookkeeping);
+                continue;
             }
 
-            $bookkeeping->syncOverallStatus();
+            $changed = false;
+            $newStaffId = ($row['assigned_staff_id'] ?? null) ? (int) $row['assigned_staff_id'] : null;
+            if ($target->assigned_staff_id !== $newStaffId) {
+                $previous = $target->assignedStaffDisplayName();
+                $target->assigned_staff_id = $newStaffId;
+                $target->assigned_staff_name = $newStaffId ? $assignable[$newStaffId]->name : null;
+                $changed = true;
 
-            ActivityLog::record(
-                $user,
-                'weekly_bookkeeping.targets_saved',
-                sprintf(
-                    'Weekly target for %s – %s edited (%d updated, %d added, %d removed).',
-                    $bookkeeping->week_start->format('M j, Y'),
-                    $bookkeeping->week_end->format('M j, Y'),
-                    $updated,
-                    $added,
-                    $removed
-                ),
-                instance: null,
-                bookkeeping: $bookkeeping
-            );
+                ActivityLog::record($user, 'weekly_bookkeeping.target.reassigned', sprintf(
+                    '%s for %s reassigned from %s to %s.',
+                    $target->taskLabel(),
+                    $target->displayClientName(),
+                    $previous !== '' ? $previous : 'Unassigned',
+                    $newStaffId ? $assignable[$newStaffId]->name : 'Unassigned'
+                ), instance: null, bookkeeping: $bookkeeping);
+            }
 
-            return compact('updated', 'added', 'removed', 'skipped');
-        });
+            $newDate = ($row['target_date'] ?? null) ? Carbon::parse($row['target_date'])->format('Y-m-d') : null;
+            if ($newDate !== $target->target_date?->format('Y-m-d')) {
+                $target->target_date = $newDate;
+                $target->target_date_auto = false;
+                $changed = true;
+            }
 
-        $message = sprintf(
-            'Weekly target saved: %d updated, %d added, %d removed.',
-            $result['updated'],
-            $result['added'],
-            $result['removed']
-        );
-
-        if ($result['skipped'] > 0) {
-            $message .= sprintf(
-                ' %d new task%s skipped because that client already has that task this week.',
-                $result['skipped'],
-                $result['skipped'] === 1 ? ' was' : 's were'
-            );
+            if ($changed) {
+                $target->saveQuietly();
+                $updated++;
+            }
         }
 
-        return redirect()
-            ->route('admin.weekly-bookkeeping.manage', $bookkeeping)
-            ->with('status', $message);
+        $taken = $bookkeeping->targets()->get()->map(fn ($t) => $t->client_id.':'.$t->task_type)->all();
+        foreach ($payload['new'] as $row) {
+            $key = $row['client_id'].':'.$row['task_type'];
+            if (in_array($key, $taken, true)) {
+                $skipped++;
+                continue;
+            }
+
+            $bookkeeping->targets()->create([
+                'client_id' => $row['client_id'],
+                'task_type' => $row['task_type'],
+                'target_date' => $row['date'],
+                'assigned_staff_id' => $row['staff_id'],
+                'assigned_staff_name' => $assignable[$row['staff_id']]->name,
+                'actual_status' => WeeklyBookkeepingTarget::ACTUAL_STATUS_PENDING,
+            ]);
+
+            $taken[] = $key;
+            $added++;
+
+            ActivityLog::record($user, 'weekly_bookkeeping.target_added', sprintf(
+                'Target added: %s � %s (Target date: %s, assigned to %s).',
+                $this->clientName($row['client_id']),
+                WeeklyBookkeepingTarget::TASK_TYPES[$row['task_type']] ?? $row['task_type'],
+                $row['date'] ? Carbon::parse($row['date'])->format('M j, Y') : 'Any day',
+                $assignable[$row['staff_id']]->name
+            ), instance: null, bookkeeping: $bookkeeping);
+        }
+
+        $bookkeeping->syncOverallStatus();
+
+        ActivityLog::record($user, 'weekly_bookkeeping.targets_saved', sprintf(
+            $isNewPlan ? 'Weekly target for %s � %s created from draft (%d updated, %d added, %d removed).' : 'Weekly target for %s � %s edited (%d updated, %d added, %d removed).',
+            $bookkeeping->week_start->format('M j, Y'),
+            $bookkeeping->week_end->format('M j, Y'),
+            $updated,
+            $added,
+            $removed
+        ), instance: null, bookkeeping: $bookkeeping);
+
+        return compact('updated', 'added', 'removed', 'skipped');
     }
 
     public function showTask(WeeklyBookkeeping $bookkeeping, WeeklyBookkeepingTarget $target): \Illuminate\Http\JsonResponse
@@ -2297,6 +2489,45 @@ class WeeklyBookkeepingController extends Controller
         return redirect()->route('admin.weekly-bookkeeping.index')->with('status', 'Weekly target plan deleted.');
     }
 
+    private function authorizePlanManagement(WeeklyBookkeeping $bookkeeping): void
+    {
+        $user = auth()->user();
+
+        abort_if($user === null, 403, 'Authentication is required.');
+        abort_unless($user->isOperational(), 403, 'Only operational accounts can edit weekly targets.');
+        abort_unless($user->isAdminOrSupervisor() || $bookkeeping->isOwnedBy($user), 403, 'You are not authorized to manage this weekly target plan.');
+    }
+
+    private function isWeeklyBookkeepingWeekStartUniqueViolation(QueryException $e): bool
+    {
+        $sqlState = (string) ($e->errorInfo[0] ?? $e->getCode());
+        $driverCode = (int) ($e->errorInfo[1] ?? 0);
+        $message = strtolower($e->getMessage());
+
+        $isUnique = in_array($sqlState, ['23000', '23505'], true)
+            || in_array($driverCode, [1062, 19, 2067, 1555, 2601, 2627], true)
+            || str_contains($message, 'unique constraint failed')
+            || str_contains($message, 'duplicate entry')
+            || str_contains($message, 'unique');
+
+        if (! $isUnique) {
+            return false;
+        }
+
+        $hasWeekStart = str_contains($message, 'week_start');
+        $hasWeeklyTable = str_contains($message, 'weekly_bookkeeping');
+
+        if (! $hasWeekStart) {
+            return false;
+        }
+
+        $pgsqlConstraint = in_array($sqlState, ['23505'], true)
+            || str_contains($message, 'weekly_bookkeeping_week_start_unique')
+            || str_contains($message, 'weekly_bookkeeping_week_start_date_unique')
+            || str_contains($message, 'weekly_bookkeeping.week_start_unique');
+
+        return $hasWeeklyTable || $pgsqlConstraint;
+    }
     private function authorizeManage(WeeklyBookkeeping $bookkeeping): void
     {
         $user = auth()->user();

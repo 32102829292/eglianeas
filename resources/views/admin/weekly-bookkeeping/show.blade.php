@@ -35,8 +35,8 @@
             </p>
         </div>
         <div class="page-head-actions">
-            @if ($canManage && $bookkeeping->week_end && now()->lte($bookkeeping->week_end))
-                <a href="{{ route('admin.weekly-bookkeeping.create', ['week_start' => $bookkeeping->week_start?->format('Y-m-d')]) }}" class="btn btn-outline btn-sm">Edit Weekly Target</a>
+            @if ($canManage && $bookkeeping->week_end && now()->lte($bookkeeping->week_end) && auth()->user()->isOperational())
+                <a href="{{ route('admin.weekly-bookkeeping.manage', $bookkeeping) }}" class="btn btn-outline btn-sm">Edit Weekly Target</a>
             @endif
             <a href="{{ route('admin.weekly-bookkeeping.history', $bookkeeping) }}" class="btn btn-outline btn-sm">View History</a>
             <a href="{{ route('admin.weekly-bookkeeping.index') }}" class="btn btn-outline btn-sm">Back to tracker</a>
@@ -371,9 +371,9 @@
         @else
             <div class="empty-state compact">
                 No targets set for this week yet.
-                @if ($canManage)
-                    <a href="{{ route('admin.weekly-bookkeeping.create', ['week_start' => $bookkeeping->week_start?->format('Y-m-d')]) }}" class="text-link">Set this week's target</a>.
-                @endif
+                    @if ($canManage && auth()->user()->isOperational())
+                        <a href="{{ route('admin.weekly-bookkeeping.manage', $bookkeeping) }}" class="text-link">Set this week's target</a>.
+                    @endif
             </div>
         @endif
     </div>

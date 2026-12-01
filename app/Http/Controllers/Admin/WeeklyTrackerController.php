@@ -291,6 +291,9 @@ class WeeklyTrackerController extends Controller
 
     public function store(Request $request): RedirectResponse
     {
+        $user = auth()->user();
+        abort_unless($user !== null && $user->isOperational(), 403, 'Only operational accounts can add weekly tracker tasks.');
+
         $validated = $request->validate([
             'client_id' => ['required', 'integer', Rule::exists('users', 'id')->where('role', User::ROLE_CLIENT)],
             'target_date' => ['required', 'date'],
@@ -306,7 +309,12 @@ class WeeklyTrackerController extends Controller
         // sidestep the stored time component on the unique week_start column.
         $plan = WeeklyBookkeeping::query()
             ->whereDate('week_start', $weekStart->format('Y-m-d'))
+            ->lockForUpdate()
             ->first();
+
+        if ($plan) {
+            abort_unless($user->isAdminOrSupervisor() || $plan->isOwnedBy($user), 403, 'You are not authorized to manage this weekly target plan.');
+        }
 
         if ($plan === null) {
             $plan = WeeklyBookkeeping::query()->create([

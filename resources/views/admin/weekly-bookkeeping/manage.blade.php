@@ -4,10 +4,15 @@
 
 @section('content')
 @php
-    $minDate = $bookkeeping->week_start->format('Y-m-d');
-    $maxDate = $bookkeeping->week_end->format('Y-m-d');
+    $minDate = $weekStart->format('Y-m-d');
+    $maxDate = $weekEnd->format('Y-m-d');
+    $draftAssignments = $draftAssignments ?? collect();
+    $isDraftWeek = $isDraftWeek ?? false;
+    $formAction = $formAction ?? route('admin.weekly-bookkeeping.update-plan', $bookkeeping);
+    $formMethod = $formMethod ?? 'PUT';
+    $hasSavedTargets = $targets->isNotEmpty();
+    $defaultRowCount = $hasSavedTargets ? 1 : max(1, $draftAssignments->count());
 
-    // Pending tasks can be edited; started or completed ones are locked.
     $editableCount = $targets->filter(fn ($t) => $t->isPending())->count();
     $lockedCount = $targets->count() - $editableCount;
 @endphp
@@ -16,8 +21,14 @@
     <div>
         <h1>Edit Weekly Target</h1>
         <p>
-            {{ $bookkeeping->week_start->format('M j, Y') }} – {{ $bookkeeping->week_end->format('M j, Y') }}.
-            Change a date or staff member, tick Remove to delete a task, or add new tasks at the bottom. Nothing is saved until you press Save changes.
+            {{ $weekStart->format('M j, Y') }} – {{ $weekEnd->format('M j, Y') }}.
+            @if ($isDraftWeek && $draftAssignments->isNotEmpty())
+                Previous week's assignments are shown below as editable defaults. Nothing is saved until you press Save changes.
+            @elseif ($isDraftWeek)
+                No saved assignments exist for this week yet. Add tasks below. Nothing is saved until you press Save changes.
+            @else
+                Change a date or staff member, tick Remove to delete a task, or add new tasks at the bottom. Nothing is saved until you press Save changes.
+            @endif
         </p>
     </div>
     <div>
@@ -41,9 +52,10 @@
         </div>
     @endif
 
-    <form method="POST" action="{{ route('admin.weekly-bookkeeping.update-plan', $bookkeeping) }}" id="wt-form">
+    <form method="POST" action="{{ $formAction }}" id="wt-form">
         @csrf
-        @method('PUT')
+        @method($formMethod)
+        <input type="hidden" name="week_start" value="{{ $minDate }}">
 
         <div class="wt-section">
             Current tasks ({{ $targets->count() }})
@@ -154,8 +166,14 @@
             </table>
         </div>
 
-        <div class="wt-section">Add tasks</div>
-        <p class="wt-note">Each client can have one task of each type per week. Leave a row empty to ignore it.</p>
+        <div class="wt-section">{{ $hasSavedTargets ? 'Add tasks' : 'Tasks for this week' }}</div>
+        <p class="wt-note">
+            @if ($isDraftWeek && $draftAssignments->isNotEmpty())
+                These are unsaved defaults from the previous week. Review, edit, remove, or add tasks, then press Save changes.
+            @else
+                Each client can have one task of each type per week. Leave a row empty to ignore it.
+            @endif
+        </p>
 
         <div class="wt-table-wrap">
             <table>
@@ -319,6 +337,9 @@
         var index = 0;
         var changeCount = 0;
         var submitting = false;
+
+        var draftRows = @json($draftAssignments->values());
+        var initialRowCount = @json($defaultRowCount);
 
         // New rows the person had filled in before a validation error, so a
         // failed save does not wipe them.
@@ -560,8 +581,20 @@
                 date.value = saved.target_date || '';
                 updateWeekday(date);
             });
+        } else if (draftRows.length) {
+            draftRows.forEach(function (saved) {
+                var row = addRow();
+                row.querySelector('[name$="[client_id]"]').value = saved.client_id || '';
+                row.querySelector('[name$="[task_type]"]').value = saved.task_type || '';
+                row.querySelector('[name$="[assigned_staff_id]"]').value = saved.assigned_staff_id || '';
+                var date = row.querySelector('[name$="[target_date]"]');
+                date.value = saved.target_date || '';
+                updateWeekday(date);
+            });
         } else {
-            addRow();
+            for (var i = 0; i < initialRowCount; i++) {
+                addRow();
+            }
         }
 
         refresh();
