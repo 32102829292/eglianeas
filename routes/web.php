@@ -101,11 +101,11 @@ Route::get('/announcements/{announcement}/image', function (Announcement $announ
     return redirect($temporaryUrl)->header('Cache-Control', 'public, max-age=86400');
 })->name('announcements.image');
 
-Route::middleware(['auth', 'client.approved', 'client.survey'])->group(function () {
+Route::middleware(['auth', 'client.disconnected', 'client.approved', 'client.survey'])->group(function () {
     Route::get('/dashboard', DashboardController::class)->name('dashboard');
 });
 
-Route::middleware(['auth', 'client.survey'])->group(function () {
+Route::middleware(['auth', 'client.disconnected', 'client.survey'])->group(function () {
     Route::get('/security', [SecurityController::class, 'index'])->name('security.index');
     Route::post('/security/pin', [SecurityController::class, 'setPin'])->name('security.pin');
 
@@ -605,16 +605,16 @@ Route::middleware(['auth', 'role:supervisor', 'admin.confidentiality'])->prefix(
 // original admin session before switching back.
 Route::middleware('auth')->post('/admin/impersonate/stop', [ImpersonateController::class, 'stop'])->name('admin.impersonate.stop');
 
-Route::middleware(['auth', 'role:client'])->prefix('client')->name('client.')->group(function () {
+Route::middleware(['auth', 'role:client', 'client.disconnected'])->prefix('client')->name('client.')->group(function () {
     Route::get('/pending-approval', [ClientApprovalController::class, 'status'])->name('pending-approval');
 });
 
-Route::middleware(['auth', 'role:client', 'client.approved'])->prefix('client')->name('client.')->group(function () {
+Route::middleware(['auth', 'role:client', 'client.disconnected', 'client.approved'])->prefix('client')->name('client.')->group(function () {
     Route::get('/survey', [ClientSurveyController::class, 'show'])->name('survey.show');
     Route::post('/survey', [ClientSurveyController::class, 'store'])->name('survey.store');
 });
 
-Route::middleware(['auth', 'role:client', 'client.approved', 'client.survey', 'client.confidentiality'])->prefix('client')->name('client.')->group(function () {
+Route::middleware(['auth', 'role:client', 'client.disconnected', 'client.approved', 'client.survey', 'client.confidentiality'])->prefix('client')->name('client.')->group(function () {
     Route::get('/dashboard', ClientDashboardController::class)->name('dashboard');
 
     Route::get('/profile', [ClientProfileController::class, 'edit'])->name('profile.edit');
